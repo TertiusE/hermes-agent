@@ -633,6 +633,14 @@ def _get_platform_tools(config: dict, platform: str, *, include_default_mcp_serv
     if not explicitly_configured and "kanban" in (config.get("toolsets") or []):
         enabled_toolsets.add("kanban")
 
+    # Retain Discord delivery for default cron sessions without broadening other platforms.
+    # An explicitly configured cron toolset list remains authoritative.
+    if platform == "cron" and not explicitly_configured:
+        from agent.skill_utils import parse_config_string_list
+        disabled = set(parse_config_string_list((config.get("agent") or {}).get("disabled_toolsets") or []))
+        if not disabled.intersection({"discord", "discord_outbound", "send_message", "hermes-cron"}):
+            enabled_toolsets.add("discord_outbound")
+
     # agent.disabled_toolsets is a global suppression list (#86661) and runs LAST so it overrides everything
     # above. It may arrive as a JSON-array string ("['memory']") from `hermes config set` or a JSON-mode editor.
     disabled_toolsets = (config.get("agent") or {}).get("disabled_toolsets")
