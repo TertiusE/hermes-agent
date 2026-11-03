@@ -123,6 +123,7 @@ _TOOL_MODULES: tuple[str, ...] = (
     "tools.video_generation_tool",
     "tools.vision_tools",
     "tools.web_tools",
+    "gateway.outbound.send",  # model-facing Discord-scoped send_message (custom owner policy)
 )
 
 

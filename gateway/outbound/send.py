@@ -18,17 +18,60 @@ from gateway.outbound.senders import (
     SharedBotTargetRefused, _adapter_media_method, _error, _live_adapter, _media_caption_split,
     _optional_sender_kwargs, _plugin_standalone_sender, _registry_standalone_send, _resolve_slack_user_target,
     _sanitize_error_text, _send_matrix_via_adapter)
+from agent.secret_scope import get_secret
 from tools.context import run_async
-from tools.registry import tool_error
+from tools.registry import registry, tool_error
 from hermes_cli.profile_env import load_env_file
 
 # A bare Slack user id (session metadata / home-channel config) is opened as a DM; same shape the
 # slack plugin's target parser turns into ``user:U...``.
 _SLACK_USER_ID_RE = re.compile(r"^\s*(U[A-Z0-9]{8,})\s*$")
 
-# NOTE: ``send_message`` is intentionally NOT registered as an agent-callable model tool
-# (the agent must not fire cross-platform messages on its own); cron delivery, the
-# ``hermes send`` CLI, the kanban notifier and the opt-in MCP server import the helpers.
+# The generic transport remains callable by cron, ``hermes send``, Kanban and MCP,
+# but the model-facing exception is scoped to configured Discord sessions only.
+# v1.0.2's shared transport is send-only (react/list were removed upstream), so this surface is too.
+SEND_MESSAGE_SCHEMA = {
+    "name": "send_message",
+    "description": "Send a message or attachment to an approved Discord target. Use only when the user explicitly authorizes external delivery.",
+    "parameters": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "action": {"type": "string", "enum": ["send"]},
+            "target": {"type": "string", "description": "Discord target: discord:channel_id or discord:channel_id:thread_id."},
+            "message": {"type": "string", "description": "Message text; include MEDIA:/absolute/path for a native attachment."},
+        },
+        "required": ["action", "target", "message"],
+    },
+}
+
+
+def _discord_send_requirements() -> bool:
+    return bool(get_secret("DISCORD_BOT_TOKEN", ""))
+
+
+def _discord_send_message_tool(args, **kw):
+    """Strict model-facing Discord-only boundary; generic callers keep the shared transport."""
+    if not isinstance(args, dict) or set(args) - {"action", "target", "message"}:
+        return json.dumps({"error": "Invalid arguments for Discord messaging."})
+    if args.get("action") != "send":
+        return json.dumps({"error": "Unsupported Discord messaging action."})
+    target = args.get("target")
+    if not isinstance(target, str) or not re.fullmatch(r"discord:[0-9]+(?::[0-9]+)?", target):
+        return json.dumps({"error": "An explicit Discord channel or thread ID is required."})
+    if not isinstance(args.get("message"), str) or not args["message"]:
+        return json.dumps({"error": "A non-empty message string is required."})
+    return send_message_tool(args, **kw)
+
+
+registry.register(
+    name="send_message",
+    toolset="discord",
+    schema=SEND_MESSAGE_SCHEMA,
+    handler=_discord_send_message_tool,
+    check_fn=_discord_send_requirements,
+    requires_env=["DISCORD_BOT_TOKEN"],
+)
 
 
 def prepare_send_message_platforms() -> None:

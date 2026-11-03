@@ -183,6 +183,7 @@ TOOLSETS = {
     ),
     "discord": _ts("Discord read and participate tools (fetch messages, search members, create threads)", ["discord"]),
     "discord_admin": _ts("Discord server management (list channels/roles, pin messages, assign roles)", ["discord_admin"]),
+    "discord_outbound": _ts("Approved Discord messaging", ["send_message"]),
 
     # Scenario-specific toolsets
     "debugging": _ts("Debugging and troubleshooting toolkit", ["terminal", "process_manage"], includes=["web", "file"]),
@@ -200,7 +201,7 @@ TOOLSETS = {
     ),
 
     # Full Hermes toolsets (CLI + messaging platforms). All share the core tools;
-    # there is deliberately no agent-callable send_message tool. hermes-acp is the
+    # Discord and cron have a narrowly scoped outbound tool. hermes-acp is the
     # coding posture minus the interactive clarify UI.
     "hermes-acp": _ts(
         "Editor integration (VS Code, Zed, JetBrains) — coding-focused tools without "
@@ -214,14 +215,14 @@ TOOLSETS = {
     ),
     "hermes-cli": _bundle("Full interactive CLI toolset - all default tools plus cronjob management"),
 
-    # Mirrors hermes-cli; `hermes tools` platform config filters it down and
+    # Cron includes Discord outbound; `hermes tools` platform config filters it down and
     # _get_platform_tools() drops _DEFAULT_OFF_TOOLSETS unless user-enabled.
-    "hermes-cron": _bundle("Default cron toolset - same core tools as hermes-cli; gated by `hermes tools`"),
+    "hermes-cron": _bundle("Default cron toolset, including approved Discord messaging", ["send_message"]),
     "hermes-telegram": _bundle("Telegram bot toolset - full access for personal use (terminal has safety checks)"),
     "hermes-discord": _bundle(
         "Discord bot toolset - full access (terminal has safety checks via dangerous "
         "command approval)",
-        ["discord", "discord_admin"],
+        ["discord", "discord_admin", "send_message"],
     ),
     "hermes-whatsapp": _bundle("WhatsApp bot toolset - similar to Telegram (personal messaging, more trusted)"),
     "hermes-slack": _bundle("Slack bot toolset - full access for workspace use (terminal has safety checks)"),
@@ -1041,6 +1042,14 @@ def _get_platform_tools(config: dict, platform: str, *, include_default_mcp_serv
     # empty) is authoritative, so a later disable cannot silently re-enable it.
     if not explicitly_configured and "kanban" in (config.get("toolsets") or []):
         enabled_toolsets.add("kanban")
+
+    # Retain Discord delivery for default cron sessions without broadening other platforms.
+    # An explicitly configured cron toolset list remains authoritative.
+    if platform == "cron" and not explicitly_configured:
+        from agent.skill_utils import parse_config_string_list
+        disabled = set(parse_config_string_list((config.get("agent") or {}).get("disabled_toolsets") or []))
+        if not disabled.intersection({"discord", "discord_outbound", "send_message", "hermes-cron"}):
+            enabled_toolsets.add("discord_outbound")
 
     # agent.disabled_toolsets is a global suppression list (#86661) and runs LAST so it overrides everything
     # above. It may arrive as a JSON-array string ("['memory']") from `hermes config set` or a JSON-mode editor.
