@@ -19,15 +19,72 @@ from tools.send_message_senders import (
     _adapter_media_method, _error, _live_adapter, _media_caption_split, _plugin_standalone_sender,
     _registry_standalone_send, _resolve_slack_user_target, _sanitize_error_text,
     _send_matrix_via_adapter, _send_telegram)
-from tools.registry import tool_error
+from tools.registry import registry, tool_error
 
 # A bare Slack user id (session metadata / home-channel config) is opened as a DM; same shape the
 # slack plugin's target parser turns into ``user:U...``.
 _SLACK_USER_ID_RE = re.compile(r"^\s*(U[A-Z0-9]{8,})\s*$")
 
-# NOTE: ``send_message`` is intentionally NOT registered as an agent-callable model tool
-# (the agent must not fire cross-platform messages on its own); cron delivery, the
-# ``hermes send`` CLI, the kanban notifier and the opt-in MCP server import the helpers.
+# The generic transport remains callable by cron, ``hermes send``, Kanban and MCP,
+# but the model-facing exception is scoped to configured Discord sessions only.
+SEND_MESSAGE_SCHEMA = {
+    "name": "send_message",
+    "description": "Send a message or attachment to an approved Discord target. Use only when the user explicitly authorizes external delivery.",
+    "parameters": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "action": {"type": "string", "enum": ["send", "react", "unreact"]},
+            "target": {"type": "string", "description": "Discord target: discord:channel_id or discord:channel_id:thread_id."},
+            "message": {"type": "string", "description": "Message text; include MEDIA:/absolute/path for a native attachment."},
+            "emoji": {"type": "string"},
+            "message_id": {"type": "string"},
+        },
+        "required": ["action", "target"],
+    },
+}
+
+
+def _discord_send_requirements() -> bool:
+    return bool(get_secret("DISCORD_BOT_TOKEN", ""))
+
+
+def _discord_send_message_tool(args, **kw):
+    """Strict model-facing Discord-only boundary; generic callers keep the shared transport."""
+    if not isinstance(args, dict) or set(args) - {"action", "target", "message", "emoji", "message_id"}:
+        return json.dumps({"error": "Invalid arguments for Discord messaging."})
+    action = args.get("action")
+    if not isinstance(action, str) or action not in {"send", "react", "unreact"}:
+        return json.dumps({"error": "Unsupported Discord messaging action."})
+    target = args.get("target")
+    if not isinstance(target, str) or not re.fullmatch(r"discord:[0-9]+(?::[0-9]+)?", target):
+        return json.dumps({"error": "An explicit Discord channel or thread ID is required."})
+    if action == "send":
+        if not isinstance(args.get("message"), str) or not args["message"]:
+            return json.dumps({"error": "A non-empty message string is required."})
+        if any(k in args for k in ("emoji", "message_id")):
+            return json.dumps({"error": "Unexpected arguments for send."})
+    else:
+        if not isinstance(args.get("message_id"), str) or not args["message_id"]:
+            return json.dumps({"error": "A message_id string is required for reactions."})
+        if "message" in args:
+            return json.dumps({"error": "Unexpected message argument for reactions."})
+        if action == "react" and (not isinstance(args.get("emoji"), str) or not args["emoji"]):
+            return json.dumps({"error": "An emoji string is required for react."})
+        if action == "unreact" and "emoji" in args:
+            return json.dumps({"error": "Unexpected emoji argument for unreact."})
+    return send_message_tool(args, **kw)
+
+
+
+registry.register(
+    name="send_message",
+    toolset="discord",
+    schema=SEND_MESSAGE_SCHEMA,
+    handler=_discord_send_message_tool,
+    check_fn=_discord_send_requirements,
+    requires_env=["DISCORD_BOT_TOKEN"],
+)
 
 
 def prepare_send_message_platforms() -> None:
