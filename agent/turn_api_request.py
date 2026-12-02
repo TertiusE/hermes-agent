@@ -120,6 +120,8 @@ def build_request_payload(
     """The provider payload through the LLM request middleware, with no turn hook fired: the
     turn loop's :func:`build_api_request` and off-turn side requests (``ctx.side_question``,
     which reports through ``pre/post_auxiliary_call``) share it."""
+    from agent.model_policy import assert_model_allowed
+    assert_model_allowed(agent.model)
     from agent.conversation_loop import _redecorate_prompt_cache_for_provider
 
     # The real request about to go out refreshes the cache entry itself.
@@ -177,6 +179,8 @@ def build_request_payload(
         _llm_middleware_trace = []
     from agent.prompt_cache_clock import record_attempt_sent
     record_attempt_sent(agent, api_kwargs)
+    from agent.model_policy import assert_model_allowed
+    assert_model_allowed(api_kwargs.get("model", agent.model))
     return ApiRequestBuild(
         "fallthrough", api_messages, _moa_prepared_request, tools_for_api, api_kwargs,
         _original_api_kwargs, _llm_middleware_trace,
@@ -226,4 +230,6 @@ def build_api_request(
                 "prepared prompt without the MoA handshake",
                 type(agent.client).__name__,
             )
+    from agent.model_policy import assert_model_allowed
+    assert_model_allowed(api_kwargs.get("model", agent.model))
     return built
