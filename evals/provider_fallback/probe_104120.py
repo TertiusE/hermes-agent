@@ -195,9 +195,10 @@ assert (
     results[2]["transitions"][1]["before_deadline"]
     == results[2]["transitions"][1]["after_deadline"]
 )
-assert "Primary retry eligible in ~" in results[0]["transitions"][0]["notice"][-1]
-assert "Primary retry eligible" not in results[1]["transitions"][0]["notice"][-1]
-assert "Primary retry eligible" not in results[2]["transitions"][1]["notice"][-1]
+assert "Local retry cooldown: ~" in results[0]["transitions"][0]["notice"][-1]
+assert "upstream quota-reset time" in results[0]["transitions"][0]["notice"][-1]
+assert "Local retry cooldown" not in results[1]["transitions"][0]["notice"][-1]
+assert "Local retry cooldown" not in results[2]["transitions"][1]["notice"][-1]
 assert all(r["transitions"][0]["backoff_after"] == 1 for r in results[3:])
 print(
     "PROBE_OK: armed cooldown notice only; skipped and unconfigured entries do not compound backoff"

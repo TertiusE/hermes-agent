@@ -1275,6 +1275,8 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
 
     def _open_codex_stream(next_api_kwargs: dict[str, Any]):
         from hermes_cli.providers import is_actual_route
+        from agent.model_policy import assert_model_allowed
+        assert_model_allowed(next_api_kwargs.get("model", agent.model))
 
         if is_actual_route(
             getattr(agent, "provider", ""),
