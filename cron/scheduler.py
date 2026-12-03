@@ -102,9 +102,15 @@ def _job_fallback_chain(job: dict, cfg: Any) -> Optional[list]:
     ``delegate_task`` child follows (``scoped_fallback_chain``): a chain entry is a different
     provider and usually a different model, which is exactly what the pin ruled out. Same-provider
     credential-pool rotation is not the chain and still applies. Unpinned jobs inherit the chain.
+
+    A job may declare its OWN chain in a ``fallback_providers`` field (list of ``{provider,
+    model[, base_url]}``): the operator named those routes for this job, so a pinned job walks
+    exactly that chain (and only that). Absent/None keeps the rules above; ``[]`` disables
+    fallback even for an unpinned job.
     """
     return scoped_fallback_chain(
-        get_fallback_chain(cfg), None, pinned=_job_route_pinned(job), owner="cron job")
+        get_fallback_chain(cfg), job.get("fallback_providers"),
+        pinned=_job_route_pinned(job), owner="cron job")
 
 
 def _fallback_chain_phrase(job: Optional[dict] = None) -> str:
@@ -112,6 +118,8 @@ def _fallback_chain_phrase(job: Optional[dict] = None) -> str:
     failed too" vs "none configured" (most installs). Fails open to "the backups failed too" if
     config can't be read — never crash delivery.
     """
+    if job is not None and job.get("fallback_providers"):
+        return "No backup provider succeeded either."
     if job is not None and _job_route_pinned(job):
         return (
             "This job is pinned to its own provider/model, so it does not fall back to "
