@@ -2041,6 +2041,9 @@ def _resolve_codex_credential_and_base(model: Optional[str] = None) -> tuple[Opt
             # Same route rule as the chat path (row URL, else ``model.base_url``); never empty.
             from hermes_cli.auth_codex import _codex_pool_route_base_url
             return token, _codex_pool_route_base_url(_pool_runtime_base_url(entry))
+        if model:
+            # A present pool denied this model: do not bypass its cooldown with the singleton copy.
+            return None, override or _CODEX_AUX_BASE_URL
     # No usable pool token: auth.json only (re-selecting could pair another row's key with the default).
     return _read_codex_singleton_token(), override or _CODEX_AUX_BASE_URL
 
