@@ -240,10 +240,47 @@ def _with_inherited_fallback(route: dict[str, Any], config: Mapping[str, Any]) -
     return route if inherited is None else {**route, "fallback_providers": inherited}
 
 
+# Keys that describe *where* a route's primary runs. A fallback entry replaces them wholesale, so a primary's endpoint,
+# key, speed tier or request overrides (e.g. Daybreak's access program) never leak onto a different provider.
+_PRIMARY_ONLY_KEYS = ("provider", "model", "base_url", "api_key", "api_mode", "service_tier", "request_overrides")
+
+
+def _promote_fallback(route: dict[str, Any], parent_agent: Any, primary_exc: ValueError,
+                      ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The first entry of ``route['fallback_providers']`` whose credentials resolve, promoted to primary with the
+    rest of the chain as its own fallback. A primary that cannot even resolve credentials (an exhausted quota pool,
+    a missing login) otherwise refuses the task before the runtime fallback chain ever gets a chance to run.
+    Re-raises ``primary_exc`` (annotated with every attempt) when no entry resolves."""
+    chain = route.get("fallback_providers")
+    if not isinstance(chain, list) or not chain:
+        raise primary_exc
+    base = {k: v for k, v in route.items() if k not in _PRIMARY_ONLY_KEYS and k != "fallback_providers"}
+    failures = [f"{route.get('provider') or route.get('base_url') or 'primary'}/{route.get('model') or '?'}: "
+                f"{primary_exc}"]
+    for i, entry in enumerate(chain):
+        if not isinstance(entry, Mapping) or not (entry.get("provider") or entry.get("base_url")):
+            continue
+        candidate = {**base, **{k: v for k, v in entry.items() if v not in (None, "")},
+                     "fallback_providers": list(chain[i + 1:])}
+        try:
+            creds = _resolve_delegation_credentials(candidate, parent_agent)
+        except ValueError as exc:
+            failures.append(f"{entry.get('provider') or entry.get('base_url')}/{entry.get('model') or '?'}: {exc}")
+            continue
+        logger.warning("delegation route %r: primary %s/%s unavailable (%s); starting on fallback %s/%s",
+                       route.get("label") or "default", route.get("provider"), route.get("model"), primary_exc,
+                       entry.get("provider") or entry.get("base_url"), entry.get("model"))
+        return creds, candidate
+    raise ValueError("No route in the fallback chain could start: " + " | ".join(failures)) from primary_exc
+
+
 def _resolve_route(route: dict[str, Any], parent_agent: Any, backend: str) -> TaskRoute:
     if route.get("profile"):
         return replace(_profile_route(_profile_home(route["profile"])), backend=backend)
-    creds = _resolve_delegation_credentials(route, parent_agent)
+    try:
+        creds = _resolve_delegation_credentials(route, parent_agent)
+    except ValueError as exc:
+        creds, route = _promote_fallback(route, parent_agent, exc)
     if route.get("service_tier") not in (None, ""):
         from agent.subagents.tuning import task_service_tier
         creds = {**creds, **task_service_tier(str(route["service_tier"]), creds, parent_agent)}
